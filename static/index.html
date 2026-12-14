@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Customer Message Classifier</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; color: #172e29; background: #f0f5f2; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    [hidden] { display: none !important; }
+    main { max-width: 44rem; margin: 0 auto; padding: clamp(1.25rem, 7vw, 4rem) 1.25rem; }
+    h1 { margin: 0 0 1.4rem; font-size: clamp(1.8rem, 6vw, 2.6rem); line-height: 1.15; letter-spacing: -.035em; }
+    h2 { margin: 0; font-size: 1.2rem; }
+    form, section { padding: clamp(1rem, 4vw, 1.6rem); background: #fff; border: 1px solid #cbd9d3; border-radius: 1rem; }
+    form { display: grid; gap: .6rem; }
+    label { font-weight: 650; }
+    label span { color: #536960; font-weight: 400; }
+    textarea, input, select, button { font: inherit; }
+    select { justify-self: start; padding: .45rem .7rem; border: 1px solid #889f95; border-radius: .5rem; background: #fbfdfc; color: inherit; }
+    textarea, input { width: 100%; padding: .7rem .8rem; border: 1px solid #889f95; border-radius: .5rem; background: #fbfdfc; color: inherit; }
+    textarea { resize: vertical; min-height: 8rem; margin-bottom: .55rem; }
+    button { justify-self: start; margin-top: .55rem; border: 0; padding: .65rem 1.35rem; border-radius: .5rem; background: #155642; color: white; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: .65; cursor: wait; }
+    :focus-visible { outline: 3px solid #387b67; outline-offset: 3px; }
+    section, #error { margin-top: 1rem; }
+    .error { color: #842516; background: #fff0eb; border-radius: .5rem; padding: .75rem 1rem; }
+    .help { margin: 0; color: #536960; font-size: .9rem; }
+    .result-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; }
+    .badge { display: inline-block; border-radius: 999px; padding: .2rem .65rem; background: #e2f2eb; color: #14503e; font-size: .87rem; font-weight: 700; }
+    .badge.review { background: #ffedca; color: #6c4000; }
+    dl { display: grid; grid-template-columns: fit-content(8rem) 1fr; gap: .6rem 1rem; margin: 1rem 0 0; }
+    dt { font-weight: 650; }
+    dd { margin: 0; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Customer message classifier</h1>
+
+    <form id="classifier">
+      <label for="mode">Mode</label>
+      <select id="mode">
+        <option value="single">Single message</option>
+        <option value="batch">Batch messages</option>
+      </select>
+
+      <label for="message" id="message-label">Customer message</label>
+      <p id="batch-help" class="help" hidden>Enter 1–20 messages, one per line. Merchant ID applies to every message.</p>
+      <textarea id="message" name="message" rows="5" aria-describedby="batch-help" required></textarea>
+
+      <label for="merchant-id">Merchant ID <span>(optional)</span></label>
+      <input id="merchant-id" name="merchant_id" type="text">
+
+      <button id="submit" type="submit">Classify</button>
+    </form>
+
+    <p id="error" class="error" role="alert" hidden></p>
+    <div id="results" aria-live="polite"></div>
+
+    <template id="result-template">
+      <section>
+        <div class="result-header">
+          <h2>Classification</h2>
+          <span class="badge" data-field="needs-human"></span>
+        </div>
+        <p class="error" data-field="error" hidden></p>
+        <dl>
+          <dt>Category</dt><dd data-field="category"></dd>
+          <dt>Confidence</dt><dd data-field="confidence"></dd>
+          <dt>Order ID</dt><dd data-field="order-id"></dd>
+          <dt>Reason</dt><dd data-field="reason"></dd>
+        </dl>
+      </section>
+    </template>
+  </main>
+
+  <script>
+    const element = (id) => document.getElementById(id);
+    const form = element("classifier");
+    const button = element("submit");
+    const error = element("error");
+    const results = element("results");
+    const mode = element("mode");
+
+    mode.addEventListener("change", () => {
+      const isBatch = mode.value === "batch";
+      element("message-label").textContent = isBatch ? "Customer messages" : "Customer message";
+      element("batch-help").hidden = !isBatch;
+      error.hidden = true;
+      results.replaceChildren();
+    });
+
+    function showError(message) {
+      error.textContent = message;
+      error.hidden = false;
+    }
+
+    function renderResult(data, index, isBatch) {
+      const card = element("result-template").content.cloneNode(true);
+      const field = (name) => card.querySelector(`[data-field="${name}"]`);
+      if (isBatch) card.querySelector("h2").textContent = `Message ${index + 1}`;
+
+      const badge = field("needs-human");
+      if (data.error) {
+        const itemError = field("error");
+        itemError.textContent = data.error.message;
+        itemError.hidden = false;
+        card.querySelector("dl").hidden = true;
+        badge.hidden = true;
+      } else {
+        field("category").textContent = data.category;
+        field("confidence").textContent = data.confidence;
+        field("order-id").textContent = data.order_id ?? "—";
+        field("reason").textContent = data.reason;
+        badge.textContent = data.needs_human ? "Needs human: Yes" : "Needs human: No";
+        badge.classList.toggle("review", data.needs_human);
+      }
+      results.append(card);
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (button.disabled) return;
+
+      const isBatch = mode.value === "batch";
+      const message = element("message").value;
+      const merchantId = element("merchant-id").value;
+      const makeItem = (text) => merchantId.trim()
+        ? { message: text, merchant_id: merchantId }
+        : { message: text };
+      const messages = isBatch ? message.split(/\r?\n/).filter((line) => line.trim()) : [message];
+
+      error.hidden = true;
+      results.replaceChildren();
+      if (isBatch && (messages.length < 1 || messages.length > 20)) {
+        showError("Enter 1–20 messages, one per line.");
+        return;
+      }
+
+      const payload = isBatch ? { items: messages.map(makeItem) } : makeItem(message);
+
+      button.disabled = true;
+      mode.disabled = true;
+      button.textContent = "Classifying…";
+
+      try {
+        const response = await fetch(isBatch ? "/classify/batch" : "/classify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          showError(data.error?.message ?? "Classification could not be completed.");
+          return;
+        }
+        const items = isBatch ? data.results : [data];
+        items.forEach((item, index) => renderResult(item, index, isBatch));
+      } catch {
+        showError("Could not complete the request. Please try again.");
+      } finally {
+        button.disabled = false;
+        mode.disabled = false;
+        button.textContent = "Classify";
+      }
+    });
+  </script>
+</body>
+</html>
