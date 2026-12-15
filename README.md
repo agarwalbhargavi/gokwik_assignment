@@ -59,4 +59,4 @@ Open [Swagger UI](http://127.0.0.1:8000/docs) to explore the API. `GET /health` 
 ## Tests
 
 From the project root with the virtual environment activated, run `pytest`. The suite uses a mocked OpenAI HTTP transport and runs without API credentials or a running server.
-# gokwik_assignment
+
